@@ -1667,11 +1667,20 @@ local function LoadSettings()
 	db.icons = db.icons or {}         -- key -> icon of the buff as the game last showed it
 	local name, surname = UnitName("player")
 	local sep = Constants and Constants.CharacterNameSeparatorConsts and Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR or " "
-	charKey = ((surname and surname ~= "") and (name .. sep .. surname) or name) .. "-" .. GetRealmName()
+	local fullName = (surname and surname ~= "") and (name .. sep .. surname) or name
+	local realm = GetRealmName() or ""
+	charKey = fullName .. "-" .. realm
+	if realm == "" then
+		-- since the game update of 2026-11-22 the realm name is empty: take the saved character
+		-- with the same name and surname (whatever realm it was saved with)
+		for key in pairs(db.chars) do
+			if key:sub(1, #fullName + 1) == fullName .. "-" and key ~= fullName .. "-" then charKey = key break end
+		end
+	end
 	-- older versions saved the character under the first name only: it moves to the full name
 	-- (with two characters of the same first name, the first one to log in gets it)
-	local old = name .. "-" .. GetRealmName()
-	if old ~= charKey and db.chars[old] and not db.chars[charKey] then
+	local old = name .. "-" .. realm
+	if realm ~= "" and old ~= charKey and db.chars[old] and not db.chars[charKey] then
 		db.chars[charKey] = db.chars[old]
 		db.chars[old] = nil
 	end
