@@ -1030,7 +1030,7 @@ local content = CreateFrame("Frame", nil, scroll)
 content:SetSize(550, 10)
 scroll:SetScrollChild(content)
 
--- last line of the list: add a buff by spell ID
+-- first line of the list: add a buff by spell ID
 local addRow = CreateFrame("Frame", nil, content)
 addRow:SetSize(550, 26)
 local addLabel = addRow:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -1146,7 +1146,7 @@ RefreshList = function()
 		if not row then
 			row = CreateFrame("Frame", nil, content)
 			row:SetSize(550, ROW - 2)
-			row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
+			row:SetPoint("TOPLEFT", 0, -i * ROW) -- under the add line
 
 			row.box = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
 			row.box:SetSize(24, 24)
@@ -1334,7 +1334,7 @@ RefreshList = function()
 	end
 	for i = #list + 1, #rows do rows[i]:Hide() end
 	addRow:ClearAllPoints()
-	addRow:SetPoint("TOPLEFT", 0, -#list * ROW - 4)
+	addRow:SetPoint("TOPLEFT", 0, -1) -- the add line is the first line of the list
 	content:SetHeight((#list + 1) * ROW + 8)
 end
 
