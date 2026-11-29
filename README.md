@@ -4,6 +4,8 @@
 
 Buff Checker is a World of Warcraft addon for the Forever client. It shows action-button style icons for buffs that are missing or about to run out, and nothing when everything is fine. A click on an icon casts the spell or uses the item that puts the buff back.
 
+![Buff Checker: the icons of missing buffs (left) and the settings window](docs/screenshot.png)
+
 ---
 
 **Project status:** Early version, before 0.1. It is used daily by the author and a few guild mates. Saved settings may change format between versions.
