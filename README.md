@@ -32,6 +32,7 @@ So instead of checking your buffs before every pull, you just look at the bar: i
 - [Characters and dual spec](#characters-and-dual-spec)
 - [In combat](#in-combat)
 - [Default lines](#default-lines)
+- [New version notice](#new-version-notice)
 - [Questions and problems](#questions-and-problems)
 - [Requirements](#requirements)
 
@@ -221,6 +222,18 @@ A character added with **Add this char** starts with these lines. Lines marked *
 | Mage Armor / Ice Armor *(mage, always)* | Mage Armor, Ice Armor or Frost Armor | L: Mage Armor, R: Ice Armor |
 
 Using a different oil? Drop it on the L slot of the oil line. The counter in the corner then counts that one.
+
+## New version notice
+
+When someone in your guild has a newer Buff Checker than you, you get one line in the chat, once per session:
+
+```
+Buff Checker: a newer version 1.2 is out (you have 1.1). Download it from https://github.com/kopfik/buffchecker-forever
+```
+
+How it works: after login, Buff Checker tells its version number to the other Buff Checkers in your guild, in a hidden addon message (players do not see these in the chat). Whoever has a newer one tells it back. Nothing is downloaded or installed by itself, the game does not let addons do that. You update the same way as you installed it.
+
+This works only in a guild, and only from this version (1.1) on: older versions do not take part.
 
 ## Questions and problems
 
