@@ -147,12 +147,13 @@ Open it with **`/bc`** (also `/buffchecker`), with a middle click on any button,
 **Top line: whose list you are looking at**
 
 - **The character drop-down** chooses whose list is shown below. It starts on the character you are logged in with. You can choose any other character you have set up and change its list from here.
-- **Copy from this char** replaces the list of the character you are **on** with a copy of the list of the character **chosen** in the drop-down (buffs, order, ticks, click slots and icons). It asks first. It is grey while your own character is chosen.
+- **Copy from this char** replaces the list of the character you are **on** with a copy of the list of the character **chosen** in the drop-down (buffs, order, and for both specs the ticks, click slots and icons). It asks first. It is grey while your own character is chosen.
 - **Add this char** puts the character you are on into the list, with a starting list for its class. It is grey when the character is already there.
 - **Remove** deletes the chosen character and its whole list.
 
-**Second line: adding buffs and size**
+**Second line: talents, adding buffs and size**
 
+- **Primary / Secondary** chooses which talent group of the chosen character you are editing (see [Characters and dual spec](#characters-and-dual-spec)). It starts on the one you are in, shown in green.
 - **Active buffs** lists the buffs you have on you right now. Pick one and press **Add**. Buffs already in the list are grey.
 - **Icon size** sets the size of the buttons (24 to 80, the game's own action bars are 45). Type a number and press Enter.
 
@@ -160,7 +161,7 @@ Open it with **`/bc`** (also `/buffchecker`), with a middle click on any button,
 
 | Part | What it does |
 |---|---|
-| Checkbox | Ticked = this line is on the bar. Unticked = it stays in the list but is ignored. |
+| Checkbox | Ticked = this line is on the bar. Unticked = it stays in the list but is ignored. (For the spec chosen above.) |
 | Icon slot | Drop a spell or an item here to change the button's picture. |
 | Name and grey number | The buff and its spell ID (an oil line shows the item ID). |
 | L, R, S+L, S+R | The [click slots](#click-slots-what-a-click-does). |
@@ -172,8 +173,8 @@ Open it with **`/bc`** (also `/buffchecker`), with a middle click on any button,
 
 - **Show all** shows every ticked button, even those whose buffs are fine, so you can see and place the whole bar. It turns itself off when the window closes.
 - **Frame** puts a window frame around the buttons, with a title, a gear button (opens the settings) and an X (hides the bar).
-- **Save user** remembers the whole list of the chosen character as it is now. **Restore user** brings that saved state back. Use it before you experiment.
-- **Restore defaults** puts back any [default lines](#default-lines) you have deleted, unticked. It does not touch your other lines. Note: it puts back all of them, also the mage lines on a character of another class. Just delete what you do not need.
+- **Save user** remembers the whole list of the chosen character as it is now, both specs. **Restore user** brings that saved state back. Use it before you experiment.
+- **Restore defaults** puts back any [default lines](#default-lines) for the chosen character's class you have deleted, unticked. It does not touch your other lines.
 
 ## Moving, sizing and hiding the bar
 
@@ -188,7 +189,9 @@ Moving, sizing and hiding do not work in combat (the game does not allow it).
 
 - **Every character has its own list.** Changing one character never changes another. To start a new character from an existing one, use **Add this char** and then **Copy from this char**.
 - A character that was never added with **Add this char** has no bar at all.
-- **Dual spec:** each talent group has its own ticks (the checkbox and **always**). When you switch talents, Buff Checker switches the ticks with them and writes a line in chat. The list of lines, their order and their click slots are the same for both. The first time you use the second spec, it starts with a copy of the first spec's ticks.
+- **Dual spec:** each talent group (Primary and Secondary) has its own ticks, its own **always** and its own click slots. The list of lines and their order are the same for both. The bar always uses the talents you are in. When you switch talents, the bar switches with them and Buff Checker writes a line in chat.
+- **Editing the other spec:** the **Primary / Secondary** drop-down in the window (under the character) chooses which spec you are editing. You can set up both without switching talents. The one you are in now is shown in green.
+- The first time a spec is used, it starts with a copy of the other one.
 
 ## In combat
 
@@ -238,6 +241,9 @@ Expected, see [In combat](#in-combat). It shows up when the fight ends.
 
 **I changed something on another character's list and my bar did not change.**
 Right: the bar always shows the list of the character you are logged in with. The drop-down only chooses which list you are editing.
+
+**Can I export my settings and import them on another computer?**
+There is no export / import text. Copy the file `WTF/Account/<account>/SavedVariables/BuffChecker.lua` to the same place on the other computer (with the game closed). It holds the settings of all your characters.
 
 **How do I start over?**
 Choose your character in the drop-down, press **Remove**, then **Add this char**. To keep a backup first, press **Save user** before you experiment and **Restore user** to go back.
