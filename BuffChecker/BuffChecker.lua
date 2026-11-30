@@ -75,14 +75,13 @@ local DEFAULTS = {
 --     list   its buff list, in order. An entry is either
 --            { preset = "Well Fed" }  (one of DEFAULTS above), { spell = 1459 } (added by ID)
 --            or { empty = 1 } (added with "Add empty": no buff, only click slots; the number tells them apart)
---     watch  which entries are ticked
---     slots  what the clicks on an entry do and which icon it has, when changed in /bc:
---            slots[key] = { L = action, R = action, SL = action, SR = action, icon = action }
---     always entries ticked / unticked as "always" in /bc (true / false)
---     saved  copy of all of the above made by "Save user" ("Restore user" puts it back)
---     spec   which talent group (dual spec: 1 or 2) "watch" and "always" belong to
---     specTicks  the ticks of the other talent group: specTicks[group] = { watch = ..., always = ... }
---            (the list is the same for both, only the ticks differ)
+--     specs  per talent group (dual spec: 1 = primary, 2 = secondary), the list is the same for both:
+--            specs[group] = { watch = ..., always = ..., slots = ... }
+--       watch  which entries are ticked
+--       slots  what the clicks on an entry do and which icon it has, when changed in /bc:
+--              slots[key] = { L = action, R = action, SL = action, SR = action, icon = action }
+--       always entries ticked / unticked as "always" in /bc (true / false)
+--     saved  copy of the list and the specs made by "Save user" ("Restore user" puts it back)
 ---------------------------------------------------------------------------
 local FALLBACK_ICON = 134400 -- question mark
 local showAll = false
@@ -92,6 +91,8 @@ local needRebuild = false
 local charKey        -- "Name Surname-Realm" of the character you are logged in with (Forever: first names are not unique)
 local me             -- its saved settings; nil until "Add this character" is pressed
 local selected       -- "Name Surname-Realm" chosen in the window's drop-down
+local activeGroup = 1 -- talent group you are in now (1 = primary, 2 = secondary)
+local selectedSpec = 1 -- talent group chosen in the window's spec drop-down
 local spellChecks = {}
 local checkKeys = {} -- list key of each entry in "checks"
 local checkEntries = {} -- and the list entry itself
@@ -260,20 +261,22 @@ local function CursorAction()
 	return false
 end
 
--- the slots of an entry for a character: its own when changed in /bc, otherwise the entry's defaults.
+-- "spec" below = the settings of one talent group of a character: { watch, always, slots } (see DATA)
+
+-- the slots of an entry in a spec: its own when changed in /bc, otherwise the entry's defaults.
 -- (Read only - change them with SetSlot.)
-local function SlotsFor(char, entry)
-	local own = char and char.slots and char.slots[Key(entry)]
+local function SlotsFor(spec, entry)
+	local own = spec and spec.slots and spec.slots[Key(entry)]
 	if own then return own end
 	local check = Resolve(entry)
 	return check and check.slots or EMPTY
 end
 
-local function SetSlot(char, entry, slot, action)
-	char.slots = char.slots or {}
+local function SetSlot(spec, entry, slot, action)
+	spec.slots = spec.slots or {}
 	local key = Key(entry)
-	if not char.slots[key] then char.slots[key] = CopyTable1(SlotsFor(char, entry)) end
-	char.slots[key][slot] = action
+	if not spec.slots[key] then spec.slots[key] = CopyTable1(SlotsFor(spec, entry)) end
+	spec.slots[key][slot] = action
 end
 
 local function CopySlots(slots)
@@ -282,8 +285,29 @@ local function CopySlots(slots)
 	return copy
 end
 
-local function IsAlways(char, entry)
-	local own = char and char.always and char.always[Key(entry)]
+local function CopySpec(spec)
+	return { watch = CopyTable1(spec and spec.watch), always = CopyTable1(spec and spec.always),
+	         slots = CopySlots(spec and spec.slots) }
+end
+
+local function CopySpecs(specs)
+	local copy = {}
+	for group, spec in pairs(specs or {}) do copy[group] = CopySpec(spec) end
+	return copy
+end
+
+-- DUAL SPEC: the settings of a character for one talent group (1 or 2). A group used for the
+-- first time starts with a copy of the other one (so a new second spec has what the first has).
+local function Spec(char, group)
+	if not char then return nil end
+	char.specs = char.specs or {}
+	group = (group == 2) and 2 or 1
+	if not char.specs[group] then char.specs[group] = CopySpec(char.specs[3 - group]) end
+	return char.specs[group]
+end
+
+local function IsAlways(spec, entry)
+	local own = spec and spec.always and spec.always[Key(entry)]
 	if own ~= nil then return own end
 	local check = Resolve(entry)
 	return check and check.always or false
@@ -371,8 +395,8 @@ end
 
 -- Icons of an entry. Returns: fixed (set by hand - never changes; nil = none),
 -- base (shown while the buff is missing: the buff's icon as the game last showed it).
-local function EntryIcons(char, entry, check)
-	local slots = SlotsFor(char, entry)
+local function EntryIcons(spec, entry, check)
+	local slots = SlotsFor(spec, entry)
 	local fixed = (slots.icon and ActionIcon(slots.icon)) or check.icon
 	local base = BuffCheckerDB.icons[Key(entry)]
 	if not base and check.weapon then -- oil/stone: the item you put on
@@ -631,16 +655,24 @@ end
 
 -- Out of combat: a short buff that appeared right after your cast was put on by that spell
 -- (e.g. Ice Barrier -> Frigid Power). Remembered, so the same cast counts in combat too.
+-- A learned spell that this time did not put its buff on was a coincidence (a proc that happened
+-- to land right after it): it is forgotten.
 local function LearnTrigger(spellID)
 	if AurasHidden() then return end
+	local learned = BuffCheckerDB.triggers[spellID]
+	local fresh = {}
 	for i, check in ipairs(checks) do
 		local b = buttons[i]
 		if b.key and check.buffs then
 			local active, left, duration = GetState(check, b.buffs)
 			if active and left and duration and duration <= SHORT_SECONDS and duration - left < 0.8 then
 				BuffCheckerDB.triggers[spellID] = b.key
+				fresh[b.key] = true
 			end
 		end
+	end
+	if learned and not fresh[learned] and BuffCheckerDB.triggers[spellID] == learned then
+		BuffCheckerDB.triggers[spellID] = nil
 	end
 end
 
@@ -840,7 +872,7 @@ local function CreateButton(i)
 		if InCombatLockdown() or not me or not self.entry then return end
 		local action = CursorAction()
 		if not action then return end
-		SetSlot(me, self.entry, "L", action)
+		SetSlot(Spec(me, activeGroup), self.entry, "L", action)
 		ClearCursor()
 		Rebuild()
 		if RefreshList and BuffCheckerWindow:IsShown() then RefreshList() end
@@ -871,8 +903,9 @@ Rebuild = function()
 	needRebuild = false
 
 	checks, checkKeys, checkEntries = {}, {}, {}
+	local mine = Spec(me, activeGroup) -- the settings of the talent group you are in
 	for _, entry in ipairs(me and me.list or {}) do
-		local check = me.watch[Key(entry)] and Resolve(entry)
+		local check = mine.watch[Key(entry)] and Resolve(entry)
 		if check then
 			checks[#checks + 1] = check
 			checkKeys[#checks] = Key(entry)
@@ -886,11 +919,11 @@ Rebuild = function()
 		b.check = check
 		b.key = checkKeys[i]
 		local entry = checkEntries[i]
-		local slots = SlotsFor(me, entry)
+		local slots = SlotsFor(mine, entry)
 		b.entry = entry
 		b.actions = slots
-		b.always = IsAlways(me, entry)
-		b.fixedIcon, b.baseIcon = EntryIcons(me, entry, check)
+		b.always = IsAlways(mine, entry)
+		b.fixedIcon, b.baseIcon = EntryIcons(mine, entry, check)
 		b.shownIcon = nil
 		b.icon:SetTexture(b.fixedIcon or b.baseIcon)
 		-- the buff counts as on when any of its names is on: its own, or a spell in a click slot
@@ -988,10 +1021,16 @@ copyCharButton:SetSize(130, 22)
 copyCharButton:SetPoint("LEFT", charDropDown, "RIGHT", -6, 2)
 copyCharButton:SetText("Copy from this char")
 
--- second line: buffs you have on you right now -> pick one and add it
+-- second line: which talent group of the chosen character is shown / edited (dual spec)
+local specDropDown = CreateFrame("Frame", "BuffCheckerSpecDropDown", window, "UIDropDownMenuTemplate")
+specDropDown:SetPoint("TOPLEFT", 48, -60)
+UIDropDownMenu_SetWidth(specDropDown, 90)
+local SPEC_NAME = { "Primary", "Secondary" }
+
+-- buffs you have on you right now -> pick one and add it
 local buffDropDown = CreateFrame("Frame", "BuffCheckerActiveBuffDropDown", window, "UIDropDownMenuTemplate")
-buffDropDown:SetPoint("TOPLEFT", 48, -60)
-UIDropDownMenu_SetWidth(buffDropDown, 150)
+buffDropDown:SetPoint("LEFT", specDropDown, "RIGHT", -28, 0)
+UIDropDownMenu_SetWidth(buffDropDown, 130)
 local pickedBuff -- spell ID chosen in this drop-down
 
 local addBuffButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
@@ -1130,14 +1169,27 @@ local function ButtonTip(button, title, text)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 ButtonTip(saveUserButton, "Save user defaults",
-	"Remembers the whole list of the character chosen above: its buffs and their order, the ticks, the click slots and the icons.")
+	"Remembers the whole list of the character chosen above: its buffs and their order, and for both specs the ticks, the click slots and the icons.")
 ButtonTip(restoreUserButton, "Restore user defaults",
 	"Puts back the list saved with Save user for the character chosen above.")
 
-RefreshList = function()
+-- the character chosen in the window, and its settings for the talent group chosen there
+local function Chosen()
 	local char = selected and BuffCheckerDB.chars[selected]
+	return char, Spec(char, selectedSpec)
+end
+
+-- spec drop-down text: green when it is the talent group you are in now
+local function SpecLabel(group)
+	if selected == charKey and group == activeGroup then return "|cff40ff40" .. SPEC_NAME[group] .. "|r" end
+	return SPEC_NAME[group]
+end
+
+RefreshList = function()
+	local char, spec = Chosen()
 	local list = char and char.list or {}
 	UIDropDownMenu_SetText(charDropDown, selected and CharLabel(selected) or "(none)")
+	UIDropDownMenu_SetText(specDropDown, SpecLabel(selectedSpec))
 	addCharButton:SetEnabled(not BuffCheckerDB.chars[charKey])
 	removeCharButton:SetEnabled(char ~= nil)
 	copyCharButton:SetEnabled(char ~= nil and selected ~= charKey) -- grey on yourself
@@ -1152,13 +1204,13 @@ RefreshList = function()
 			row.box:SetSize(24, 24)
 			row.box:SetPoint("LEFT", 0, 0)
 			row.box:SetScript("OnClick", function(self)
-				local char = selected and BuffCheckerDB.chars[selected]
+				local char, spec = Chosen()
 				if not char then
 					self:SetChecked(false)
 					message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 					return
 				end
-				char.watch[Key(row.entry)] = self:GetChecked() and true or nil
+				spec.watch[Key(row.entry)] = self:GetChecked() and true or nil
 				if selected == charKey then Rebuild() end
 			end)
 
@@ -1181,13 +1233,13 @@ RefreshList = function()
 					local action = CursorAction()
 					if action == nil then return false end
 					ClearCursor()
-					local char = selected and BuffCheckerDB.chars[selected]
+					local char, spec = Chosen()
 					if not char then
 						message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 					elseif not action then
 						message:SetText("|cffff4040Only spells from the spellbook and items from the bags go here.|r")
 					else
-						SetSlot(char, row.entry, name, action)
+						SetSlot(spec, row.entry, name, action)
 						if selected == charKey then Rebuild() end
 						RefreshList()
 					end
@@ -1196,9 +1248,9 @@ RefreshList = function()
 				s:SetScript("OnReceiveDrag", Drop)
 				s:SetScript("OnClick", function(self, button)
 					if Drop() then return end
-					local char = selected and BuffCheckerDB.chars[selected]
-					if button == "RightButton" and char and SlotsFor(char, row.entry)[name] then
-						SetSlot(char, row.entry, name, nil)
+					local char, spec = Chosen()
+					if button == "RightButton" and char and SlotsFor(spec, row.entry)[name] then
+						SetSlot(spec, row.entry, name, nil)
 						if selected == charKey then Rebuild() end
 						RefreshList()
 					end
@@ -1212,8 +1264,8 @@ RefreshList = function()
 						GameTooltip:AddLine(SLOT_TIP[name])
 						GameTooltip:AddLine("Drop a spell from the spellbook or an item from your bags here. Spells are cast on yourself.", 1, 1, 1, true)
 					end
-					local char = selected and BuffCheckerDB.chars[selected]
-					local a = row.entry and SlotsFor(char, row.entry)[name]
+					local _, spec = Chosen()
+					local a = row.entry and SlotsFor(spec, row.entry)[name]
 					if a then
 						GameTooltip:AddLine("Now: " .. (ActionName(a) or "?") .. "   Right click = empty it", 0.6, 0.6, 0.6)
 					end
@@ -1240,10 +1292,12 @@ RefreshList = function()
 						break
 					end
 				end
-				-- forget its tick, clicks and icon too, so they do not come back when it is added again
-				char.watch[key] = nil
-				if char.slots then char.slots[key] = nil end
-				if char.always then char.always[key] = nil end
+				-- forget its tick, clicks and icon too (in both specs), so they do not come back when it is added again
+				for _, spec in pairs(char.specs or {}) do
+					if spec.watch then spec.watch[key] = nil end
+					if spec.slots then spec.slots[key] = nil end
+					if spec.always then spec.always[key] = nil end
+				end
 				Rebuild()
 				RefreshList()
 			end)
@@ -1274,14 +1328,14 @@ RefreshList = function()
 			row.always:SetSize(24, 24)
 			row.always:SetPoint("RIGHT", row.alwaysLabel, "LEFT", 0, 0)
 			row.always:SetScript("OnClick", function(self)
-				local char = selected and BuffCheckerDB.chars[selected]
+				local char, spec = Chosen()
 				if not char then
 					self:SetChecked(false)
 					message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 					return
 				end
-				char.always = char.always or {}
-				char.always[Key(row.entry)] = self:GetChecked() and true or false
+				spec.always = spec.always or {}
+				spec.always[Key(row.entry)] = self:GetChecked() and true or false
 				if selected == charKey then Rebuild() end
 			end)
 			row.always:SetScript("OnEnter", function(self)
@@ -1308,17 +1362,17 @@ RefreshList = function()
 		row.index = i
 		row.up:SetEnabled(i > 1)
 		row.down:SetEnabled(i < #list)
-		row.box:SetChecked(char and char.watch[Key(entry)] and true or false)
-		local slots = SlotsFor(char, entry)
+		row.box:SetChecked(spec and spec.watch[Key(entry)] and true or false)
+		local slots = SlotsFor(spec, entry)
 		local fixed, base = nil, FALLBACK_ICON
-		if check then fixed, base = EntryIcons(char, entry, check) end
+		if check then fixed, base = EntryIcons(spec, entry, check) end
 		row.slot.icon.icon:SetTexture(fixed or base)
 		for _, name in ipairs(SLOTS) do
 			local a = slots[name]
 			row.slot[name].icon:SetTexture(a and ActionIcon(a) or nil)
 			row.slot[name].label:SetShown(not a)
 		end
-		row.always:SetChecked(IsAlways(char, entry))
+		row.always:SetChecked(IsAlways(spec, entry))
 		-- grey number after the name: spell ID (defaults: the spell its icon comes from; oil: item ID)
 		local id = entry.spell or (check and (check.iconSpell or (check.iconItem and ("item " .. check.iconItem))))
 		local name = check and check.name or "?"
@@ -1346,7 +1400,7 @@ local function AddSpellID(spellID)
 		message:SetText("|cffff4040No spell with ID " .. spellID .. "|r")
 		return
 	end
-	local char = selected and BuffCheckerDB.chars[selected]
+	local char, spec = Chosen()
 	if not char then
 		message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 		return
@@ -1357,7 +1411,7 @@ local function AddSpellID(spellID)
 		return
 	end
 	table.insert(char.list, entry)
-	char.watch[Key(entry)] = true -- what you add, you want to watch
+	spec.watch[Key(entry)] = true -- what you add, you want to watch (in the spec chosen in the window)
 	message:SetText("Added: " .. spellName .. (InCombatLockdown() and " (shows after combat)" or ""))
 	Rebuild()
 	RefreshList()
@@ -1366,7 +1420,7 @@ end
 
 -- a line with no buff, only click slots (trinkets, potions...)
 addEmptyButton:SetScript("OnClick", function()
-	local char = selected and BuffCheckerDB.chars[selected]
+	local char, spec = Chosen()
 	if not char then
 		message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 		return
@@ -1375,7 +1429,7 @@ addEmptyButton:SetScript("OnClick", function()
 	for _, e in ipairs(char.list) do n = math.max(n, e.empty or 0) end
 	local entry = { empty = n + 1 }
 	table.insert(char.list, entry)
-	char.watch[Key(entry)] = true
+	spec.watch[Key(entry)] = true
 	message:SetText("Added an empty line: drop an item or a spell into its click slots.")
 	Rebuild()
 	RefreshList()
@@ -1438,9 +1492,11 @@ restoreButton:SetScript("OnClick", function()
 		return
 	end
 	local added = 0
+	local class = (selected == charKey) and select(2, UnitClass("player")) or (char.details and char.details.class)
 	for _, check in ipairs(DEFAULTS) do
 		local entry = { preset = check.name }
-		if not InList(char.list, Key(entry)) then
+		-- the defaults of other classes are left out (class unknown = all of them)
+		if (not check.class or not class or check.class == class) and not InList(char.list, Key(entry)) then
 			table.insert(char.list, entry)
 			added = added + 1
 		end
@@ -1455,9 +1511,8 @@ saveUserButton:SetScript("OnClick", function()
 		message:SetText("|cffff4040First press \"Add this char\" or choose a character.|r")
 		return
 	end
-	char.saved = { list = CopyList(char.list), watch = CopyTable1(char.watch),
-	               slots = CopySlots(char.slots), always = CopyTable1(char.always) }
-	message:SetText("Saved the list of " .. selected .. " (" .. #char.list .. " buffs, ticked and unticked).")
+	char.saved = { list = CopyList(char.list), specs = CopySpecs(char.specs) }
+	message:SetText("Saved the list of " .. selected .. " (" .. #char.list .. " buffs, both specs).")
 end)
 
 restoreUserButton:SetScript("OnClick", function()
@@ -1467,9 +1522,7 @@ restoreUserButton:SetScript("OnClick", function()
 		return
 	end
 	char.list = CopyList(char.saved.list)
-	char.watch = CopyTable1(char.saved.watch)
-	char.slots = CopySlots(char.saved.slots)
-	char.always = CopyTable1(char.saved.always)
+	char.specs = CopySpecs(char.saved.specs)
 	message:SetText("Restored the saved list of " .. selected .. ".")
 	RefreshList()
 	if selected == charKey then Rebuild() end
@@ -1492,17 +1545,38 @@ UIDropDownMenu_Initialize(charDropDown, function()
 	end
 end)
 
+-- spec drop-down: which talent group of the chosen character is edited (needs no talent switch)
+UIDropDownMenu_Initialize(specDropDown, function()
+	if not BuffCheckerDB then return end -- the game calls this once right away, before our settings are loaded
+	for group = 1, 2 do
+		local info = UIDropDownMenu_CreateInfo()
+		info.text = SPEC_NAME[group] .. " talents"
+			.. ((selected == charKey and group == activeGroup) and "  |cff40ff40(active now)|r" or "")
+		info.checked = (group == selectedSpec)
+		info.func = function()
+			selectedSpec = group
+			RefreshList()
+		end
+		UIDropDownMenu_AddButton(info)
+	end
+end)
+specDropDown:SetScript("OnEnter", function(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:AddLine("Talents (dual spec)")
+	GameTooltip:AddLine("Each talent group has its own ticks, \"always\" and click slots; the list of buffs is the same. Choose which one to edit here - the bar always uses the one you are in (green).", 1, 1, 1, true)
+	GameTooltip:Show()
+end)
+specDropDown:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
 -- replaces your own list (buffs, order, ticks, click slots, icons) with a copy of the chosen character's
 local function CopyFromSelected()
 	local from = selected and BuffCheckerDB.chars[selected]
 	if not from or selected == charKey then return end
-	BuffCheckerDB.chars[charKey] = BuffCheckerDB.chars[charKey] or { watch = {} }
+	BuffCheckerDB.chars[charKey] = BuffCheckerDB.chars[charKey] or {}
 	me = BuffCheckerDB.chars[charKey]
 	me.details = MyDetails()
 	me.list = CopyList(from.list)
-	me.watch = CopyTable1(from.watch)
-	me.slots = CopySlots(from.slots)
-	me.always = CopyTable1(from.always)
+	me.specs = CopySpecs(from.specs) -- both specs, with their ticks and click slots
 	message:SetText("Copied the list of " .. CharLabel(selected) .. " to " .. CharLabel(charKey) .. ".")
 	selected = charKey
 	Rebuild()
@@ -1522,10 +1596,10 @@ copyCharButton:SetScript("OnClick", function()
 	StaticPopup_Show("BUFFCHECKER_COPY_CHAR", CharLabel(charKey), CharLabel(selected))
 end)
 ButtonTip(copyCharButton, "Copy from this char",
-	"Replaces the list of the character you are on with a copy of the list of the character chosen on the left: buffs, order, ticks, click slots and icons.")
+	"Replaces the list of the character you are on with a copy of the list of the character chosen on the left: buffs, order, and for both specs the ticks, click slots and icons.")
 
 addCharButton:SetScript("OnClick", function()
-	BuffCheckerDB.chars[charKey] = BuffCheckerDB.chars[charKey] or { list = DefaultList(), watch = {} }
+	BuffCheckerDB.chars[charKey] = BuffCheckerDB.chars[charKey] or { list = DefaultList(), specs = {} }
 	me = BuffCheckerDB.chars[charKey]
 	me.details = MyDetails()
 	selected = charKey
@@ -1564,6 +1638,7 @@ window:SetScript("OnShow", function(self)
 	elseif not (selected and BuffCheckerDB.chars[selected]) then
 		selected = next(BuffCheckerDB.chars)
 	end
+	selectedSpec = activeGroup -- start on the talents you are in
 	if portrait then SetPortraitTexture(portrait, "player") end -- the player's face, like the character window
 	message:SetText(HINT)
 	pickedBuff = nil
@@ -1614,6 +1689,7 @@ border:SetScript("OnMouseWheel", function(self, delta) OnWheel(delta) end)
 -- the icons take the mouse wheel only while Ctrl is held, so the wheel still zooms the camera over them
 local wheelWatch = CreateFrame("Frame")
 wheelWatch:RegisterEvent("MODIFIER_STATE_CHANGED")
+wheelWatch:RegisterEvent("PLAYER_REGEN_ENABLED") -- Ctrl pressed or let go in combat: set it right after
 wheelWatch:SetScript("OnEvent", function()
 	if InCombatLockdown() then return end
 	local on = IsControlKeyDown()
@@ -1672,10 +1748,14 @@ local function LoadSettings()
 	charKey = fullName .. "-" .. realm
 	if realm == "" then
 		-- since the game update of 2026-11-22 the realm name is empty: take the saved character
-		-- with the same name and surname (whatever realm it was saved with)
+		-- with the same name and surname (whatever realm it was saved with; with more of them
+		-- always the same one - the first in alphabetical order)
+		local found = {}
 		for key in pairs(db.chars) do
-			if key:sub(1, #fullName + 1) == fullName .. "-" and key ~= fullName .. "-" then charKey = key break end
+			if key:sub(1, #fullName + 1) == fullName .. "-" and key ~= fullName .. "-" then found[#found + 1] = key end
 		end
+		table.sort(found)
+		charKey = found[1] or charKey
 	end
 	-- older versions saved the character under the first name only: it moves to the full name
 	-- (with two characters of the same first name, the first one to log in gets it)
@@ -1709,10 +1789,15 @@ local function LoadSettings()
 			end
 		end
 	end
-	RenameIn(db.list, db.durations)
+	RenameIn(db.list, db.durations, db.icons)
 	for _, char in pairs(db.chars) do
-		RenameIn(char.list, char.watch, char.items)
-		if char.saved then RenameIn(char.saved.list, char.saved.watch, char.saved.items) end
+		RenameIn(char.list, char.watch, char.items, char.always, char.slots)
+		for _, spec in pairs(char.specs or {}) do RenameIn(nil, spec.watch, spec.always, spec.slots) end
+		local saved = char.saved
+		if saved then
+			RenameIn(saved.list, saved.watch, saved.items, saved.always, saved.slots)
+			for _, spec in pairs(saved.specs or {}) do RenameIn(nil, spec.watch, spec.always, spec.slots) end
+		end
 	end
 	-- older versions: one bag item per entry, used by any click -> now the left click slot
 	local function ItemsToSlots(t)
@@ -1769,11 +1854,32 @@ local function LoadSettings()
 		end
 		db.list = nil
 	end
+
+	-- older versions: one set of ticks and click slots per character, the ticks of the other talent
+	-- group put away in "specTicks" (without click slots) -> specs[group] = { watch, always, slots }
+	local function OneSpec(t)
+		return { watch = t.watch or {}, always = t.always or {}, slots = t.slots or {} }
+	end
+	for _, char in pairs(db.chars) do
+		if not char.specs then
+			local current = char.spec or 1
+			char.specs = { [current] = OneSpec(char) }
+			for group, t in pairs(char.specTicks or {}) do
+				if group ~= current then
+					char.specs[group] = { watch = t.watch or {}, always = t.always or {}, slots = CopySlots(char.slots) }
+				end
+			end
+			char.watch, char.always, char.slots, char.spec, char.specTicks = nil, nil, nil, nil, nil
+		end
+		local saved = char.saved
+		if saved and not saved.specs then
+			char.saved = { list = saved.list, specs = { [1] = OneSpec(saved) } }
+		end
+	end
 end
 
--- DUAL SPEC: every talent group of your character has its own ticks ("watch" and "always");
--- the list itself is shared. On a switch the ticks of the old group are put away and the new
--- group's are taken out (a group seen for the first time starts with a copy of the old ticks).
+-- DUAL SPEC: the talent group you are in (1 or 2). Each has its own ticks, "always" and click
+-- slots in char.specs; the bar always uses the one you are in.
 local function SpecGroup()
 	if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
 		return C_SpecializationInfo.GetActiveSpecGroup()
@@ -1781,20 +1887,16 @@ local function SpecGroup()
 	return GetActiveTalentGroup and GetActiveTalentGroup() or 1
 end
 
--- returns true when the ticks were switched
+-- returns true when you are in another talent group than before
+local specKnown = false -- false until the first look after login (no chat line then)
 local function SyncSpec()
-	if not me then return false end
 	local group = SpecGroup()
-	if not group or IsSecret(group) then return false end
-	me.spec = me.spec or group
-	if me.spec == group then return false end
-	me.specTicks = me.specTicks or {}
-	me.specTicks[me.spec] = { watch = me.watch, always = me.always }
-	local new = me.specTicks[group]
-	me.watch = new and new.watch or CopyTable1(me.watch)
-	me.always = new and new.always or CopyTable1(me.always)
-	me.specTicks[group] = nil
-	me.spec = group
+	if IsSecret(group) or (group ~= 1 and group ~= 2) then return false end
+	local first = not specKnown
+	specKnown = true
+	if group == activeGroup then return false end
+	activeGroup = group
+	if not first and me then print("Buff Checker: " .. SPEC_NAME[group] .. " talents - using their own ticks and clicks.") end
 	return true
 end
 
@@ -1829,8 +1931,10 @@ bar:SetScript("OnEvent", function(self, event, arg1, ...)
 	if not charKey then return end -- our saved settings are not loaded yet
 	if event == "PLAYER_ENTERING_WORLD" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
 		if SyncSpec() then
-			print("Buff Checker: talents " .. me.spec .. " - using its own ticks.")
-			if RefreshList and BuffCheckerWindow:IsShown() then RefreshList() end
+			if BuffCheckerWindow:IsShown() then
+				if selected == charKey then selectedSpec = activeGroup end
+				RefreshList()
+			end
 			Rebuild()
 			return
 		end
@@ -1861,11 +1965,13 @@ C_Timer.NewTicker(5, Update)
 C_Timer.NewTicker(0.25, function()
 	if not charKey then return end
 	if AurasHidden() then Update() return end
+	local now = GetTime()
 	for i in ipairs(checks) do
 		local b = buttons[i]
-		if b:IsShown() and b.expires then
-			if b.expires <= GetTime() then Update() return end
-			Look(b)
+		if b.expires then
+			-- ran out, or a hidden icon whose buff now has less than 2 minutes left -> full update
+			if b.expires <= now or (not b:IsShown() and b.expires - now < WARN_SECONDS) then Update() return end
+			if b:IsShown() then Look(b) end
 		end
 	end
 end)
