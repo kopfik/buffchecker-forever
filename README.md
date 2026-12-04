@@ -1,5 +1,9 @@
 # Buff Checker (WoW Forever)
 
+## Development has ended here. This addon moved to [petynkaddons-forever](https://github.com/kopfik/petynkaddons-forever).
+
+**This repository is no longer updated. Download the current version from https://github.com/kopfik/petynkaddons-forever**
+
 **Your own action bar whose buttons know whether their buff is on.**
 
 Buff Checker is a World of Warcraft addon for the Forever client. It gives you a small bar of buttons, the same look as the game's action bars. You decide what each button casts or uses. On top of that, a button can **watch a buff**. When the buff is on, the button gets out of the way. When the buff is missing or about to run out, the button shows up in red, and one click puts the buff back.
